@@ -1,0 +1,196 @@
+<div class="layout">
+  <aside>
+    @if (plano.isLoading()) { <mat-progress-bar mode="indeterminate" /> }
+    @if (plano.error()) {
+      <app-estado tipo="erro" icone="search_off" titulo="Plano não encontrado"
+        texto="Ele pode ter sido apagado ou substituído por um replanejamento. Volte ao painel e abra o plano mais recente.">
+        <a mat-stroked-button routerLink="/"><mat-icon>home</mat-icon> Início</a>
+      </app-estado>
+    }
+    @if (plano.value(); as p) {
+      @let m = p.metricas;
+      <a class="voltar" [routerLink]="microarea.value() ? ['/equipes', microarea.value()!.equipe.id] : ['/']">
+        <mat-icon>arrow_back</mat-icon> painel da equipe</a>
+      <h2>{{ p.agente.nome }}</h2>
+      <p class="sub">ACS · {{ p.data | date: 'dd/MM/yyyy' }}
+        @if (microarea.value(); as ma) { · <a [routerLink]="['/microareas', ma.id]">{{ ma.rotulo }}</a> }</p>
+
+      <div class="numeros">
+        <div><b>{{ m.visitas }}</b><span>visitas no dia</span></div>
+        <div><b>{{ m.caminhada_min | number: '1.0-0' }}</b><span>min a pé</span></div>
+        <div><b>{{ m.retorno }}</b><span>volta à UBS</span></div>
+        <div [class.alerta]="m.excesso_min >= 1"><b>{{ m.excesso_min | number: '1.0-0' }}</b><span>min de hora extra</span></div>
+      </div>
+
+      <app-linha-do-tempo [itens]="p.itens" [H]="m.H" [T]="m.jornada_min" [Tmax]="m.jornada_max_min"
+        [horaInicio]="p.hora_inicio" (destacar)="destacar($event)" />
+
+      <div class="selos">
+        @for (s of selos(); track s.rotulo) {
+          <span class="selo" [class.falha]="!s.ok" [matTooltip]="s.ajuda + ' ' + s.detalhe + '.'" tabindex="0">
+            <span class="ic" aria-hidden="true">{{ s.ok ? '✓' : '✗' }}</span> {{ s.rotulo }}</span>
+        }
+      </div>
+
+      @if (p.violacoes.length) {
+        <div class="violacoes" role="alert">
+          <b><span class="ic" aria-hidden="true">⚠</span> Este plano descumpre {{ p.violacoes.length }} regra(s):</b>
+          <ul>
+            @for (v of p.violacoes; track $index) {
+              <li>{{ violacao(v.tipo) }}@if (v.quanto) { <small> ({{ v.quanto | number: '1.0-1' }}{{ v.tipo === 'teto_graves' ? ' caso(s) a mais' : ' min' }})</small> }</li>
+            }
+          </ul>
+        </div>
+      }
+
+      <div class="exportar">
+        <a mat-stroked-button [href]="csv()" download><mat-icon>table_view</mat-icon> CSV</a>
+        <a mat-stroked-button [href]="gpx()" download><mat-icon>download</mat-icon> GPX</a>
+      </div>
+
+      <form class="urgencia-form" (ngSubmit)="replanejarUrgencia()">
+        <h3>Nova urgência durante o turno</h3>
+        <p class="detalhes">Informe a posição atual do ACS e o endereço da urgência. O servidor usa o horário
+          atual; a nova visita abre a rota e o restante é reorganizado pela ALNS dentro do limite de 6 horas,
+          ou até 7 horas se houver hora extra.</p>
+        <div class="urgencia-campos">
+          <mat-form-field subscriptSizing="dynamic"><mat-label>ACS: latitude atual</mat-label>
+            <input matInput type="number" step="any" min="-90" max="90" required
+              [(ngModel)]="dadosUrgencia.acs_lat" name="acs_lat" /></mat-form-field>
+          <mat-form-field subscriptSizing="dynamic"><mat-label>ACS: longitude atual</mat-label>
+            <input matInput type="number" step="any" min="-180" max="180" required
+              [(ngModel)]="dadosUrgencia.acs_lon" name="acs_lon" /></mat-form-field>
+          <mat-form-field subscriptSizing="dynamic"><mat-label>Urgência: latitude</mat-label>
+            <input matInput type="number" step="any" min="-90" max="90" required
+              [(ngModel)]="dadosUrgencia.lat" name="urgencia_lat" /></mat-form-field>
+          <mat-form-field subscriptSizing="dynamic"><mat-label>Urgência: longitude</mat-label>
+            <input matInput type="number" step="any" min="-180" max="180" required
+              [(ngModel)]="dadosUrgencia.lon" name="urgencia_lon" /></mat-form-field>
+          <mat-form-field subscriptSizing="dynamic"><mat-label>Condição</mat-label>
+            <input matInput required maxlength="50" [(ngModel)]="dadosUrgencia.condicao" name="condicao" /></mat-form-field>
+          <mat-form-field subscriptSizing="dynamic"><mat-label>Peso clínico</mat-label>
+            <input matInput type="number" min="0.1" max="10" step="0.1" required
+              [(ngModel)]="dadosUrgencia.peso" name="peso" /></mat-form-field>
+          <mat-form-field subscriptSizing="dynamic"><mat-label>Intervalo máximo (dias)</mat-label>
+            <input matInput type="number" min="1" max="3650" required
+              [(ngModel)]="dadosUrgencia.intervalo_max_dias" name="intervalo" /></mat-form-field>
+          <mat-form-field subscriptSizing="dynamic"><mat-label>Duração da visita (min)</mat-label>
+            <input matInput type="number" min="0.1" max="360" step="0.1" required
+              [(ngModel)]="dadosUrgencia.duracao_min" name="duracao" /></mat-form-field>
+          <mat-form-field subscriptSizing="dynamic"><mat-label>Última visita</mat-label>
+            <input matInput type="date" required [(ngModel)]="dadosUrgencia.ultima_visita" name="ultima_visita" /></mat-form-field>
+        </div>
+        <label class="grave"><input type="checkbox" [(ngModel)]="dadosUrgencia.grave" name="grave" /> Caso grave</label>
+        <button mat-flat-button type="submit" [disabled]="replanejando()">
+          @if (replanejando()) { Replanejando… } @else { Replanejar o restante do turno }
+        </button>
+        @if (replanejando()) { <mat-progress-bar mode="indeterminate" /> }
+        @if (erroReplanejamento(); as erro) { <p class="erro" role="alert">{{ erro }}</p> }
+      </form>
+
+      <mat-tab-group mat-stretch-tabs="false" animationDuration="0ms">
+        <mat-tab [label]="'Itinerário (' + p.itens.length + ')'">
+          <p class="legenda-lista">
+            <span><app-risco [w]="3" /> risco</span>
+            <span><app-intervalo [dias]="20" [P]="30" /> dias desde a última visita; o traço é o intervalo máximo</span>
+          </p>
+          <table class="lista">
+            <tr><th>#</th><th>horário</th><th>domicílio</th><th>motivo</th><th class="num">a pé</th></tr>
+            @for (i of p.itens; track i.ordem) {
+              <tr (click)="abrir('parada-' + i.ordem)" tabindex="0" (keydown.enter)="abrir('parada-' + i.ordem)"
+                  (mouseenter)="destacar(i.ordem)" (mouseleave)="destacar(null)" [class.destacada]="destaque() === i.ordem">
+                <td><span class="num-parada" [style.background]="cor(i.w)" [class.urgente]="i.urgente">{{ i.ordem }}</span></td>
+                <td class="hora">{{ i.chegada }}–{{ i.fim }}@if (i.espera_min > 0.5) { <small>espera {{ i.espera_min | number: '1.0-0' }} min</small> }</td>
+                <td>
+                  <span class="dom"><b>{{ condicao(i.condicao) }}</b> <app-risco [w]="i.w" />
+                    @if (i.grave) { <span class="chip-mini">grave</span> }</span>
+                  <app-intervalo [dias]="i.dias_sem_visita" [P]="i.P" />
+                </td>
+                <td><span class="motivo" [attr.data-m]="i.motivo">{{ motivoVisita[i.motivo] }}</span></td>
+                <td class="num">{{ i.caminhada_min | number: '1.0-0' }} min</td>
+              </tr>
+            }
+            <tr class="retorno"><td>⌂</td><td class="hora">{{ m.retorno }}</td><td colspan="3">volta à UBS</td></tr>
+          </table>
+        </mat-tab>
+        <mat-tab [label]="'Não atendidas (' + p.nao_atendidas.length + ')'">
+          <p class="resumo-fora">@for (f of foraPorMotivo(); track f[0]) { <span>{{ f[0] }}: {{ f[1] }}</span> }
+            · outros {{ m.fora_das_candidatas }} domicílios, de menor prioridade, nem entraram na lista do dia</p>
+          <table class="lista">
+            <tr><th>domicílio</th><th>por que ficou de fora</th></tr>
+            @for (n of p.nao_atendidas; track n.domicilio) {
+              <tr (click)="abrir('fora-' + n.domicilio)" tabindex="0" (keydown.enter)="abrir('fora-' + n.domicilio)">
+                <td>
+                  <span class="dom"><span class="x" [style.color]="cor(n.w)" aria-hidden="true">×</span>
+                    <b>{{ condicao(n.condicao) }}</b> <app-risco [w]="n.w" />
+                    @if (n.urgente) { <span class="chip-mini urgente">urgente</span> }
+                    @if (n.grave) { <span class="chip-mini">grave</span> }</span>
+                  <app-intervalo [dias]="n.dias_sem_visita" [P]="n.P" />
+                </td>
+                <td>{{ motivoFora[n.motivo] }}</td>
+              </tr>
+            }
+          </table>
+        </mat-tab>
+        <mat-tab label="Detalhes técnicos">
+          <dl class="tecnico">
+            <dt>método</dt><dd>{{ p.metodo === 'alns' ? 'ALNS' : p.metodo }} · plano {{ p.id }}</dd>
+            <dt>objetivo</dt><dd>{{ m.objetivo | number: '1.1-1' }}</dd>
+            <dt>penalidade residual</dt><dd>{{ m.penalidade_residual | number: '1.1-1' }}
+              (= {{ m.penalidade_residual_min | number: '1.0-0' }} min equivalentes)</dd>
+            <dt>candidatas do dia</dt><dd>{{ m.candidatas }} ({{ m.fora_das_candidatas }} viáveis fora da lista)</dd>
+            @if (m.seeds_stats; as st) {
+              <dt>sementes</dt><dd>{{ st.sementes.length }}: média {{ st.media | number: '1.1-1' }},
+                desvio {{ st.desvio | number: '1.1-1' }}</dd>
+            }
+            <dt>tempo de cálculo</dt><dd>{{ m.runtime_s | number: '1.1-1' }} s</dd>
+          </dl>
+          <h3>Comparar métodos</h3>
+          <p class="detalhes">Guloso × ALNS × MILP (referência exata) na instância deste plano. O MILP só fecha a
+            otimalidade em instâncias pequenas: use uma subinstância (8–15 candidatas) para medir o gap da ALNS.</p>
+          <div class="comparar-campos">
+            <mat-form-field subscriptSizing="dynamic"><mat-label>subinstância (candidatas)</mat-label>
+              <input matInput type="number" min="2" max="60" placeholder="todas" [(ngModel)]="subN" /></mat-form-field>
+            <mat-form-field subscriptSizing="dynamic"><mat-label>tempo do MILP (s)</mat-label>
+              <input matInput type="number" min="1" max="120" [(ngModel)]="tempoMilp" /></mat-form-field>
+            <button mat-flat-button (click)="comparar()" [disabled]="comparando()">Comparar</button>
+          </div>
+          @if (comparando()) { <mat-progress-bar mode="indeterminate" /> }
+          @if (erroComparacao(); as e) { <p class="erro">{{ e }}</p> }
+          @if (comparacao(); as c) {
+            <p class="detalhes">{{ c.candidatas }} candidatas@if (c.subinstancia) { (subinstância, semente {{ c.seed }}) }.
+              Clique numa linha para sobrepor a rota no mapa (tracejada).</p>
+            <table class="lista">
+              <tr><th>método</th><th class="num">objetivo</th><th class="num">gap p/ MILP</th><th class="num">visitas</th>
+                <th class="num">a pé</th><th class="num">tempo</th></tr>
+              @for (m of c.metodos; track m.metodo) {
+                <tr (click)="mostrarRota(m)" [class.selecionada]="rotaComparada() === m" tabindex="0"
+                    (keydown.enter)="mostrarRota(m)">
+                  <td>{{ m.metodo === 'alns' ? 'ALNS' : m.metodo === 'milp' ? 'MILP' : 'guloso' }}
+                    @if (m.metodo === 'milp') { <small>gap provado {{ m.gap_solver === null ? '—' : (m.gap_solver | percent: '1.0-2') }}</small> }</td>
+                  <td class="num">{{ m.objetivo | number: '1.1-1' }}</td>
+                  <td class="num">{{ m.gap_para_milp | percent: '1.2-2' }}</td>
+                  <td class="num">{{ m.visitas }}</td>
+                  <td class="num">{{ m.caminhada_min | number: '1.0-0' }} min</td>
+                  <td class="num">{{ m.runtime_s | number: '1.1-1' }} s</td>
+                </tr>
+              }
+            </table>
+          }
+        </mat-tab>
+      </mat-tab-group>
+    }
+  </aside>
+  <app-map
+    [poligono]="microarea.value()?.poligono ?? null"
+    [ubs]="plano.value()?.ubs ?? null"
+    [domicilios]="domicilios.value() ?? null"
+    [malha]="malha.value() ?? null"
+    [rota]="plano.value()?.rota ?? null"
+    [paradas]="plano.value()?.itens ?? null"
+    [naoAtendidas]="plano.value()?.nao_atendidas ?? null"
+    [esmaecerDomicilios]="true"
+    [rotaComparada]="rotaComparada()?.rota ?? null"
+    [horaInicio]="plano.value()?.hora_inicio ?? '08:00:00'"
+  />
+</div>
